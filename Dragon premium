@@ -1,0 +1,991 @@
+-- Phat Dragon Hud V5 — Red Dragon Premium
+-- Made by Seraph / Palofsc
+-- Full feature + smart priority + search + fixed UI
+
+-- ===================== SERVICES =====================
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local VirtualUser = game:GetService("VirtualUser")
+
+local lp = Players.LocalPlayer
+local currentChar = lp.Character
+lp.CharacterAdded:Connect(function(c) currentChar = c end)
+
+-- ===================== LANGUAGE =====================
+local Lang = "vi"
+local Texts = {
+    vi = {
+        title = "PHAT DRAGON HUD",
+        menu = "Menu", acc = "Acc", setting = "Cài Đặt",
+        farm = "Farm", sea = "Sea Event", xmas = "SK Giáng Sinh",
+        level = "Cấp Độ", beli = "Beli", bounty = "Bounty",
+        players = "Người Trong Server", status = "Chức Năng Đang Bật",
+        language = "Ngôn Ngữ", on = "BẬT", off = "TẮT",
+        close = "X", stopAll = "TẮT TẤT CẢ",
+        search = "Tìm kiếm chức năng...",
+        weapon = "Chọn Vũ Khí", melee = "Melee", sword = "Sword", fruit = "Fruit", gun = "Gun",
+        noResults = "Không tìm thấy chức năng nào.",
+        menuDesc = "🐉 Phat Dragon Hud\n\nChọn tab bên trái hoặc dùng thanh tìm kiếm phía trên.\nCó thể bật nhiều chức năng cùng lúc — scheduler tự động ưu tiên.\n\nThứ tự ưu tiên:\n1. Sea Event (Sea Beast, Leviathan, Terror Shark)\n2. Xmas (Gift, Chimney, Candy)\n3. Pirate Raid\n4. Farm Pirate (Fortress)\n5. Farm Factory\n6. Farm Level (Quest)\n7. Farm Chest, Berry, Bone, Elite\n8. Tiện ích (Anti-AFK, FPS Boost, ESP)"
+    },
+    en = {
+        title = "PHAT DRAGON HUD",
+        menu = "Menu", acc = "Acc", setting = "Setting",
+        farm = "Farm", sea = "Sea Event", xmas = "Xmas Event",
+        level = "Level", beli = "Beli", bounty = "Bounty",
+        players = "Players In Server", status = "Active Features",
+        language = "Language", on = "ON", off = "OFF",
+        close = "X", stopAll = "TURN ALL OFF",
+        search = "Search features...",
+        weapon = "Select Weapon", melee = "Melee", sword = "Sword", fruit = "Fruit", gun = "Gun",
+        noResults = "No features found.",
+        menuDesc = "🐉 Phat Dragon Hud\n\nPick a tab on the left or use the search bar above.\nMultiple features can be active at once — scheduler auto-prioritizes.\n\nPriority order:\n1. Sea Event (Sea Beast, Leviathan, Terror Shark)\n2. Xmas (Gift, Chimney, Candy)\n3. Pirate Raid\n4. Farm Pirate (Fortress)\n5. Farm Factory\n6. Farm Level (Quest)\n7. Farm Chest, Berry, Bone, Elite\n8. Utility (Anti-AFK, FPS Boost, ESP)"
+    }
+}
+local function T(k) return Texts[Lang][k] or k end
+
+-- ===================== EXPLOIT GUARDS =====================
+local hasFirePrompt = type(fireproximityprompt) == "function"
+
+-- ===================== CONFIG =====================
+local Config = { weapon = "Melee" }
+
+-- ===================== FEATURE REGISTRY =====================
+local Features = {}
+local ToggleRefreshers = {}
+
+local function registerFeature(def)
+    Features[def.id] = def
+    ToggleRefreshers[def.id] = ToggleRefreshers[def.id] or {}
+end
+
+local function refreshFeature(id)
+    for _, fn in ipairs(ToggleRefreshers[id] or {}) do fn() end
+end
+
+local function refreshAllFeatures()
+    for id, _ in pairs(ToggleRefreshers) do refreshFeature(id) end
+end
+
+-- ===================== UTILS =====================
+local CachedDescendants = {}
+local CacheTime = 0
+local function refreshCache()
+    CachedDescendants = Workspace:GetDescendants()
+    CacheTime = os.clock()
+end
+refreshCache()
+
+local function getDescendants()
+    if os.clock() - CacheTime > 1 then refreshCache() end
+    return CachedDescendants
+end
+
+local function getHRP()
+    local c = currentChar or lp.Character
+    return c and c:FindFirstChild("HumanoidRootPart")
+end
+
+local function getWeapon()
+    local c = currentChar or lp.Character
+    if not c then return nil end
+    local tool = c:FindFirstChildOfClass("Tool")
+    if tool then return tool end
+    local backpack = lp:FindFirstChild("Backpack")
+    if backpack then
+        for _, t in ipairs(backpack:GetChildren()) do
+            if t:IsA("Tool") then
+                local n = t.Name:lower()
+                local ok = false
+                if Config.weapon == "Melee" then
+                    ok = n:find("combat") or n:find("melee") or n:find("budo") or n:find("black")
+                elseif Config.weapon == "Sword" then
+                    ok = n:find("sword") or n:find("blade") or n:find("saber") or n:find("cursed") or n:find("dark")
+                elseif Config.weapon == "Fruit" then
+                    ok = n:find("fruit") or n:find("dough") or n:find("venom") or n:find("shadow")
+                elseif Config.weapon == "Gun" then
+                    ok = n:find("gun") or n:find("rifle") or n:find("pistol") or n:find("shotgun")
+                end
+                if ok then return t end
+            end
+        end
+    end
+    return nil
+end
+
+local LastTeleport = 0
+local TELEPORT_COOLDOWN = 0.12
+local function safeTeleport(cf)
+    if os.clock() - LastTeleport < TELEPORT_COOLDOWN then return false end
+    LastTeleport = os.clock()
+    local hrp = getHRP()
+    if hrp then
+        pcall(function() hrp.CFrame = cf end)
+        return true
+    end
+    return false
+end
+
+local function equipWeapon()
+    local tool = getWeapon()
+    local c = currentChar or lp.Character
+    if tool and c and tool.Parent ~= c then
+        pcall(function() tool.Parent = c end)
+    end
+end
+
+local function doAttack()
+    local c = currentChar or lp.Character
+    if not c then return end
+    local tool = c:FindFirstChildOfClass("Tool")
+    if tool then pcall(function() tool:Activate() end) end
+    pcall(function()
+        VirtualUser:CaptureController()
+        task.wait(0.01)
+        VirtualUser:ClickButton1(Vector2.new(0, 0))
+    end)
+end
+
+local function attackMob(mob)
+    if not mob or typeof(mob) ~= "Instance" then return false end
+    local c = currentChar or lp.Character
+    if not c then return false end
+    local hum = c:FindFirstChildOfClass("Humanoid")
+    if not hum or hum.Health <= 0 then return false end
+    local targetHrp = mob:FindFirstChild("HumanoidRootPart")
+    if not targetHrp then return false end
+    equipWeapon()
+    task.wait(0.03)
+    if not safeTeleport(CFrame.new(targetHrp.Position + Vector3.new(0, 3, 0))) then return false end
+    doAttack()
+    return true
+end
+
+local function findNearestMob(maxDist, nameFilter)
+    local hrp = getHRP()
+    if not hrp then return nil end
+    local nearest, dist = nil, maxDist or 1000
+    local myChar = currentChar or lp.Character
+    for _, obj in ipairs(getDescendants()) do
+        if obj:IsA("Model") and obj ~= myChar then
+            local hum = obj:FindFirstChildOfClass("Humanoid")
+            if hum and hum.Health > 0 and obj:FindFirstChild("HumanoidRootPart") then
+                local ok = true
+                if nameFilter then ok = obj.Name:lower():find(nameFilter:lower()) ~= nil end
+                if ok then
+                    local d = (hrp.Position - obj.HumanoidRootPart.Position).Magnitude
+                    if d < dist then dist = d; nearest = obj end
+                end
+            end
+        end
+    end
+    return nearest
+end
+
+local function findNearestPart(maxDist, nameFilter)
+    local hrp = getHRP()
+    if not hrp then return nil end
+    local nearest, dist = nil, maxDist or 1000
+    for _, obj in ipairs(getDescendants()) do
+        if obj:IsA("BasePart") and obj.Name:lower():find(nameFilter:lower()) then
+            local d = (hrp.Position - obj.Position).Magnitude
+            if d < dist then dist = d; nearest = obj end
+        end
+    end
+    return nearest
+end
+
+local function findNearestPrompt(namePattern)
+    for _, obj in ipairs(getDescendants()) do
+        if obj:IsA("ProximityPrompt") then
+            local p = obj.Parent
+            if p and p.Name:lower():find(namePattern:lower()) then
+                return obj
+            end
+        end
+    end
+    return nil
+end
+
+local function safeFirePrompt(prompt)
+    if not hasFirePrompt or not prompt then return false end
+    local parent = prompt.Parent
+    if parent and parent:IsA("BasePart") then
+        if not safeTeleport(CFrame.new(parent.Position + Vector3.new(0, 3, 0))) then return false end
+        task.wait(0.05)
+    end
+    pcall(function() fireproximityprompt(prompt) end)
+    return true
+end
+
+local function getQuestMobName()
+    local ok, name = pcall(function()
+        local pg = lp:FindFirstChild("PlayerGui")
+        if not pg then return nil end
+        local mainGui = pg:FindFirstChild("Main")
+        if not mainGui then return nil end
+        local quest = mainGui:FindFirstChild("Quest")
+        if not quest then return nil end
+        for _, obj in ipairs(quest:GetDescendants()) do
+            if obj:IsA("TextLabel") then
+                local text = obj.Text or ""
+                local mob = text:match("Defeat%s+(.+)" ) or text:match("Đánh bại%s+(.+)")
+                if mob then return mob end
+            end
+        end
+        return nil
+    end)
+    if ok then return name end
+    return nil
+end
+
+-- ===================== FEATURE DEFINITIONS =====================
+
+-- Sea (priority 1)
+local function makeSeaEvent(id, nameVi, nameEn, pattern)
+    registerFeature({
+        id = id,
+        name = {vi = nameVi, en = nameEn},
+        category = "sea",
+        priority = 1,
+        check = function()
+            for _, obj in ipairs(getDescendants()) do
+                if obj:IsA("Model") and obj.Name:lower():find(pattern) then
+                    if obj:FindFirstChild("Humanoid") and obj:FindFirstChild("HumanoidRootPart") then
+                        return obj
+                    end
+                end
+            end
+            return nil
+        end,
+        run = function(mob) return attackMob(mob) end
+    })
+end
+makeSeaEvent("seaBeast", "Auto Sea Beast", "Auto Sea Beast", "sea beast")
+makeSeaEvent("leviathan", "Auto Leviathan", "Auto Leviathan", "leviathan")
+makeSeaEvent("terrorShark", "Auto Terror Shark", "Auto Terror Shark", "terror shark")
+
+-- Xmas (priority 2)
+local function makeXmas(id, nameVi, nameEn, pattern)
+    registerFeature({
+        id = id,
+        name = {vi = nameVi, en = nameEn},
+        category = "xmas",
+        priority = 2,
+        check = function() return findNearestPrompt(pattern) end,
+        run = function(prompt) return safeFirePrompt(prompt) end
+    })
+end
+makeXmas("xmasGift", "Nhận Quà Giáng Sinh", "Claim Xmas Gift", "gift")
+makeXmas("xmasChimney", "Chimney Delivery", "Chimney Delivery", "chimney")
+makeXmas("xmasCandy", "Đổi Kẹo Giáng Sinh", "Exchange Xmas Candy", "candy")
+
+-- Pirate Raid (priority 3)
+registerFeature({
+    id = "pirateRaid",
+    name = {vi = "Auto Pirate Raid", en = "Auto Pirate Raid"},
+    category = "sea",
+    priority = 3,
+    check = function() return findNearestMob(2000, "pirate") end,
+    run = function(mob) return attackMob(mob) end
+})
+
+-- Farm Pirate (priority 4)
+registerFeature({
+    id = "farmPirate",
+    name = {vi = "Farm Hải Tặc (Fortress)", en = "Farm Pirate (Fortress)"},
+    category = "farm",
+    priority = 4,
+    check = function() return findNearestMob(1500, "pirate") end,
+    run = function(mob) return attackMob(mob) end
+})
+
+-- Farm Factory (priority 5)
+registerFeature({
+    id = "farmFactory",
+    name = {vi = "Farm Factory (Sea 2)", en = "Farm Factory (Sea 2)"},
+    category = "farm",
+    priority = 5,
+    check = function() return findNearestMob(1500, "factory") end,
+    run = function(mob) return attackMob(mob) end
+})
+
+-- Farm Level (priority 6)
+registerFeature({
+    id = "farmLevel",
+    name = {vi = "Farm Level (Quest)", en = "Farm Level (Quest)"},
+    category = "farm",
+    priority = 6,
+    check = function()
+        local mobName = getQuestMobName()
+        if mobName then return findNearestMob(1500, mobName) end
+        return nil
+    end,
+    run = function(mob) return attackMob(mob) end
+})
+
+-- Farm Chest (priority 7)
+registerFeature({
+    id = "farmChest",
+    name = {vi = "Farm Chest", en = "Farm Chest"},
+    category = "farm",
+    priority = 7,
+    check = function() return findNearestPrompt("chest") end,
+    run = function(prompt) return safeFirePrompt(prompt) end
+})
+
+-- Farm Berry (priority 7)
+registerFeature({
+    id = "farmBerry",
+    name = {vi = "Farm Berry", en = "Farm Berry"},
+    category = "farm",
+    priority = 7,
+    check = function() return findNearestPart(1500, "berry") end,
+    run = function(part)
+        if part then return safeTeleport(CFrame.new(part.Position + Vector3.new(0, 3, 0))) end
+        return false
+    end
+})
+
+-- Farm Bone (priority 7)
+registerFeature({
+    id = "farmBone",
+    name = {vi = "Farm Bone", en = "Farm Bone"},
+    category = "farm",
+    priority = 7,
+    check = function() return findNearestPart(1500, "bone") end,
+    run = function(part)
+        if part then return safeTeleport(CFrame.new(part.Position + Vector3.new(0, 3, 0))) end
+        return false
+    end
+})
+
+-- Farm Elite (priority 7)
+registerFeature({
+    id = "farmElite",
+    name = {vi = "Farm Elite Hunter", en = "Farm Elite Hunter"},
+    category = "farm",
+    priority = 7,
+    check = function() return findNearestMob(1500, "elite") end,
+    run = function(mob) return attackMob(mob) end
+})
+
+-- Passive features
+registerFeature({
+    id = "antiAfk",
+    name = {vi = "Chống AFK", en = "Anti-AFK"},
+    category = "setting",
+    priority = 99,
+    passive = true
+})
+registerFeature({
+    id = "fpsBoost",
+    name = {vi = "Tăng FPS (Giảm Lag)", en = "FPS Boost (Reduce Lag)"},
+    category = "setting",
+    priority = 99,
+    passive = true
+})
+registerFeature({
+    id = "esp",
+    name = {vi = "ESP Mục Tiêu", en = "ESP Targets"},
+    category = "setting",
+    priority = 99,
+    passive = true
+})
+
+-- ===================== UI THEME =====================
+local RED = Color3.fromRGB(190, 25, 25)
+local DARK = Color3.fromRGB(16, 10, 10)
+local GOLD = Color3.fromRGB(255, 180, 60)
+local BG = Color3.fromRGB(26, 18, 18)
+local PANEL = Color3.fromRGB(34, 24, 24)
+local BTN = Color3.fromRGB(58, 34, 34)
+local BTN_ON = Color3.fromRGB(200, 45, 45)
+local TEXT = Color3.fromRGB(235, 220, 220)
+local MUTED = Color3.fromRGB(170, 150, 150)
+
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "PhatDragonHudV5"
+screenGui.ResetOnSpawn = false
+screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+screenGui.Parent = lp:WaitForChild("PlayerGui")
+
+local main = Instance.new("Frame")
+main.Size = UDim2.new(0, 520, 0, 480)
+main.Position = UDim2.new(0.5, -260, 0.5, -240)
+main.BackgroundColor3 = BG
+main.BorderSizePixel = 0
+main.Active = true
+main.Draggable = true
+main.Parent = screenGui
+local mainCorner = Instance.new("UICorner"); mainCorner.CornerRadius = UDim.new(0, 12); mainCorner.Parent = main
+local mainStroke = Instance.new("UIStroke"); mainStroke.Color = RED; mainStroke.Thickness = 1.5; mainStroke.Transparency = 0.25; mainStroke.Parent = main
+
+-- HEADER
+local header = Instance.new("Frame")
+header.Size = UDim2.new(1, 0, 0, 48)
+header.BackgroundColor3 = DARK
+header.BorderSizePixel = 0
+header.Parent = main
+local headerCorner = Instance.new("UICorner"); headerCorner.CornerRadius = UDim.new(0, 12); headerCorner.Parent = header
+
+local titleLbl = Instance.new("TextLabel")
+titleLbl.Size = UDim2.new(0.55, -20, 1, 0)
+titleLbl.Position = UDim2.new(0, 16, 0, 0)
+titleLbl.BackgroundTransparency = 1
+titleLbl.Text = "🐉 " .. T("title")
+titleLbl.TextColor3 = GOLD
+titleLbl.TextSize = 18
+titleLbl.Font = Enum.Font.GothamBlack
+titleLbl.TextXAlignment = Enum.TextXAlignment.Left
+titleLbl.Parent = header
+
+local fpsLbl = Instance.new("TextLabel")
+fpsLbl.Size = UDim2.new(0.25, 0, 1, 0)
+fpsLbl.Position = UDim2.new(0.6, 0, 0, 0)
+fpsLbl.BackgroundTransparency = 1
+fpsLbl.Text = "FPS: --"
+fpsLbl.TextColor3 = MUTED
+fpsLbl.TextSize = 11
+fpsLbl.Font = Enum.Font.Gotham
+fpsLbl.TextXAlignment = Enum.TextXAlignment.Right
+fpsLbl.Parent = header
+
+local closeBtn = Instance.new("TextButton")
+closeBtn.Size = UDim2.new(0, 40, 0, 40)
+closeBtn.Position = UDim2.new(1, -46, 0, 4)
+closeBtn.BackgroundColor3 = RED
+closeBtn.Text = T("close")
+closeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+closeBtn.TextSize = 18
+closeBtn.Font = Enum.Font.GothamBold
+closeBtn.BorderSizePixel = 0
+closeBtn.Parent = header
+local cc = Instance.new("UICorner"); cc.CornerRadius = UDim.new(0, 8); cc.Parent = closeBtn
+closeBtn.MouseButton1Click:Connect(function() screenGui:Destroy() end)
+
+-- SEARCH BAR
+local searchFrame = Instance.new("Frame")
+searchFrame.Size = UDim2.new(1, 0, 0, 40)
+searchFrame.Position = UDim2.new(0, 0, 0, 48)
+searchFrame.BackgroundColor3 = Color3.fromRGB(22, 15, 15)
+searchFrame.BorderSizePixel = 0
+searchFrame.Parent = main
+
+local searchBox = Instance.new("TextBox")
+searchBox.Size = UDim2.new(1, -20, 0, 28)
+searchBox.Position = UDim2.new(0, 10, 0, 6)
+searchBox.BackgroundColor3 = Color3.fromRGB(40, 26, 26)
+searchBox.Text = ""
+searchBox.PlaceholderText = T("search")
+searchBox.TextColor3 = TEXT
+searchBox.PlaceholderColor3 = MUTED
+searchBox.TextSize = 12
+searchBox.Font = Enum.Font.Gotham
+searchBox.BorderSizePixel = 0
+searchBox.ClearTextOnFocus = false
+searchBox.Parent = searchFrame
+local sc = Instance.new("UICorner"); sc.CornerRadius = UDim.new(0, 6); sc.Parent = searchBox
+local sp = Instance.new("UIPadding"); sp.PaddingLeft = UDim.new(0, 8); sp.PaddingRight = UDim.new(0, 8); sp.Parent = searchBox
+
+-- BODY
+local body = Instance.new("Frame")
+body.Size = UDim2.new(1, 0, 1, -88)
+body.Position = UDim2.new(0, 0, 0, 88)
+body.BackgroundTransparency = 1
+body.Parent = main
+
+local sidebar = Instance.new("Frame")
+sidebar.Size = UDim2.new(0, 110, 1, 0)
+sidebar.BackgroundColor3 = Color3.fromRGB(20, 14, 14)
+sidebar.BorderSizePixel = 0
+sidebar.Parent = body
+
+local content = Instance.new("Frame")
+content.Size = UDim2.new(1, -110, 1, 0)
+content.Position = UDim2.new(0, 110, 0, 0)
+content.BackgroundColor3 = PANEL
+content.BorderSizePixel = 0
+content.Parent = body
+
+local tabs = {"menu", "acc", "setting", "farm", "sea", "xmas"}
+local tabButtons = {}
+for i, key in ipairs(tabs) do
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(1, -12, 0, 34)
+    btn.Position = UDim2.new(0, 6, 0, 8 + (i-1)*38)
+    btn.BackgroundColor3 = BTN
+    btn.Text = "  " .. T(key)
+    btn.TextColor3 = TEXT
+    btn.TextSize = 12
+    btn.Font = Enum.Font.GothamBold
+    btn.BorderSizePixel = 0
+    btn.AutoButtonColor = false
+    btn.TextXAlignment = Enum.TextXAlignment.Left
+    btn.Parent = sidebar
+    local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 6); c.Parent = btn
+    tabButtons[key] = btn
+end
+
+-- PAGES
+local function makePage()
+    local sf = Instance.new("ScrollingFrame")
+    sf.Size = UDim2.new(1, 0, 1, 0)
+    sf.BackgroundTransparency = 1
+    sf.BorderSizePixel = 0
+    sf.ScrollBarThickness = 4
+    sf.ScrollBarImageColor3 = RED
+    sf.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    sf.CanvasSize = UDim2.new(0, 0, 0, 0)
+    sf.ScrollingDirection = Enum.ScrollingDirection.Y
+    sf.Visible = false
+    sf.Parent = content
+    local layout = Instance.new("UIListLayout")
+    layout.SortOrder = Enum.SortOrder.LayoutOrder
+    layout.Padding = UDim.new(0, 4)
+    layout.Parent = sf
+    local padding = Instance.new("UIPadding")
+    padding.PaddingTop = UDim.new(0, 8)
+    padding.PaddingLeft = UDim.new(0, 10)
+    padding.PaddingRight = UDim.new(0, 10)
+    padding.PaddingBottom = UDim.new(0, 8)
+    padding.Parent = sf
+    return sf
+end
+
+local pages = {}
+for _, key in ipairs(tabs) do pages[key] = makePage() end
+pages["menu"].Visible = true
+
+local searchPage = makePage()
+local currentPage = "menu"
+
+local function showPage(key)
+    currentPage = key
+    for k, p in pairs(pages) do p.Visible = (k == key) end
+    searchPage.Visible = false
+    for k, b in pairs(tabButtons) do
+        b.BackgroundColor3 = (k == key) and BTN_ON or BTN
+    end
+end
+
+for k, b in pairs(tabButtons) do
+    b.MouseButton1Click:Connect(function()
+        searchBox.Text = ""
+        showPage(k)
+    end)
+end
+
+-- UI HELPERS
+local UILayoutOrder = 0
+local function nextOrder()
+    UILayoutOrder = UILayoutOrder + 1
+    return UILayoutOrder
+end
+
+local function makeLabel(parent, text, height)
+    local l = Instance.new("TextLabel")
+    l.Size = UDim2.new(1, 0, 0, height or 22)
+    l.BackgroundTransparency = 1
+    l.Text = text
+    l.TextColor3 = TEXT
+    l.TextSize = 12
+    l.Font = Enum.Font.Gotham
+    l.TextXAlignment = Enum.TextXAlignment.Left
+    l.LayoutOrder = nextOrder()
+    l.Parent = parent
+    return l
+end
+
+local function makeInfoBox(parent, text, height)
+    local l = Instance.new("TextLabel")
+    l.Size = UDim2.new(1, 0, 0, height or 200)
+    l.BackgroundTransparency = 1
+    l.Text = text
+    l.TextColor3 = MUTED
+    l.TextSize = 12
+    l.Font = Enum.Font.Gotham
+    l.TextXAlignment = Enum.TextXAlignment.Left
+    l.TextYAlignment = Enum.TextYAlignment.Top
+    l.TextWrapped = true
+    l.LayoutOrder = nextOrder()
+    l.Parent = parent
+    return l
+end
+
+local function makeToggle(parent, feature)
+    local row = Instance.new("Frame")
+    row.Size = UDim2.new(1, 0, 0, 28)
+    row.BackgroundTransparency = 1
+    row.LayoutOrder = nextOrder()
+    row.Parent = parent
+
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(1, -64, 1, 0)
+    lbl.BackgroundTransparency = 1
+    lbl.Text = feature.name[Lang]
+    lbl.TextColor3 = TEXT
+    lbl.TextSize = 12
+    lbl.Font = Enum.Font.Gotham
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.Parent = row
+
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(0, 58, 0, 22)
+    btn.Position = UDim2.new(1, -58, 0.5, -11)
+    btn.BackgroundColor3 = feature.enabled and BTN_ON or BTN
+    btn.Text = feature.enabled and T("on") or T("off")
+    btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    btn.TextSize = 10
+    btn.Font = Enum.Font.GothamBold
+    btn.BorderSizePixel = 0
+    btn.Parent = row
+    local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 6); c.Parent = btn
+
+    local function refresh()
+        btn.BackgroundColor3 = feature.enabled and BTN_ON or BTN
+        btn.Text = feature.enabled and T("on") or T("off")
+        lbl.Text = feature.name[Lang]
+    end
+
+    btn.MouseButton1Click:Connect(function()
+        feature.enabled = not feature.enabled
+        refreshFeature(feature.id)
+    end)
+
+    table.insert(ToggleRefreshers[feature.id], refresh)
+    refresh()
+    return row
+end
+
+local function makeButton(parent, text, callback)
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(1, 0, 0, 30)
+    btn.BackgroundColor3 = BTN_ON
+    btn.Text = text
+    btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    btn.TextSize = 12
+    btn.Font = Enum.Font.GothamBold
+    btn.BorderSizePixel = 0
+    btn.LayoutOrder = nextOrder()
+    btn.Parent = parent
+    local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 6); c.Parent = btn
+    btn.MouseButton1Click:Connect(callback or function() end)
+    return btn
+end
+
+-- MENU PAGE
+makeInfoBox(pages["menu"], T("menuDesc"), 300)
+makeButton(pages["menu"], T("stopAll"), function()
+    for _, f in pairs(Features) do f.enabled = false end
+    refreshAllFeatures()
+end)
+
+-- ACC PAGE
+makeLabel(pages["acc"], "Thông Tin Tài Khoản", 24)
+local accLbl = makeInfoBox(pages["acc"], "", 240)
+
+local function refreshAcc()
+    local info = { level = 0, beli = 0, bounty = 0, players = #Players:GetPlayers(), active = {} }
+    pcall(function() info.level = lp.Data.Level.Value end)
+    pcall(function() info.beli = lp.Data.Beli.Value end)
+    pcall(function()
+        local ls = lp:FindFirstChild("leaderstats")
+        if ls then
+            local b = ls:FindFirstChild("Bounty") or ls:FindFirstChild("Beli")
+            if b then info.bounty = b.Value end
+        end
+    end)
+    for _, f in pairs(Features) do
+        if f.enabled then table.insert(info.active, f.name[Lang]) end
+    end
+    local activeStr = (#info.active > 0) and table.concat(info.active, ", ") or "—"
+    accLbl.Text = string.format(
+        "%s: %d\n%s: %d\n%s: %d\n%s: %d\n\n%s:\n%s",
+        T("level"), info.level, T("beli"), info.beli,
+        T("bounty"), info.bounty, T("players"), info.players,
+        T("status"), activeStr
+    )
+end
+refreshAcc()
+task.spawn(function()
+    while screenGui.Parent do
+        task.wait(2)
+        pcall(refreshAcc)
+    end
+end)
+
+-- SETTING PAGE
+makeLabel(pages["setting"], T("language"), 24)
+local langRow = Instance.new("Frame")
+langRow.Size = UDim2.new(1, 0, 0, 30)
+langRow.BackgroundTransparency = 1
+langRow.LayoutOrder = nextOrder()
+langRow.Parent = pages["setting"]
+
+local langLbl = Instance.new("TextLabel")
+langLbl.Size = UDim2.new(1, -140, 1, 0)
+langLbl.BackgroundTransparency = 1
+langLbl.Text = T("language")
+langLbl.TextColor3 = TEXT
+langLbl.TextSize = 12
+langLbl.Font = Enum.Font.Gotham
+langLbl.TextXAlignment = Enum.TextXAlignment.Left
+langLbl.Parent = langRow
+langLbl.Visible = false
+
+local langButtons = {}
+local function makeLangBtn(text, posX, value)
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.new(0, 62, 0, 24)
+    b.Position = UDim2.new(1, posX, 0.5, -12)
+    b.BackgroundColor3 = (Lang == value) and BTN_ON or BTN
+    b.Text = text
+    b.TextColor3 = Color3.fromRGB(255, 255, 255)
+    b.TextSize = 11
+    b.Font = Enum.Font.GothamBold
+    b.BorderSizePixel = 0
+    b.Parent = langRow
+    local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 6); c.Parent = b
+    langButtons[value] = b
+    b.MouseButton1Click:Connect(function()
+        Lang = value
+        for v, btn in pairs(langButtons) do
+            btn.BackgroundColor3 = (v == Lang) and BTN_ON or BTN
+        end
+        titleLbl.Text = "🐉 " .. T("title")
+        closeBtn.Text = T("close")
+        searchBox.PlaceholderText = T("search")
+        langLbl.Text = T("language")
+        for _, k in ipairs(tabs) do
+            if tabButtons[k] then tabButtons[k].Text = "  " .. T(k) end
+        end
+        refreshAllFeatures()
+        refreshAcc()
+    end)
+end
+makeLangBtn("Tiếng Việt", -140, "vi")
+makeLangBtn("English", -70, "en")
+
+makeToggle(pages["setting"], Features["antiAfk"])
+makeToggle(pages["setting"], Features["fpsBoost"])
+makeToggle(pages["setting"], Features["esp"])
+
+-- FARM PAGE
+makeToggle(pages["farm"], Features["farmPirate"])
+makeToggle(pages["farm"], Features["farmFactory"])
+makeToggle(pages["farm"], Features["farmLevel"])
+makeToggle(pages["farm"], Features["farmChest"])
+makeToggle(pages["farm"], Features["farmBerry"])
+makeToggle(pages["farm"], Features["farmBone"])
+makeToggle(pages["farm"], Features["farmElite"])
+
+-- Weapon selector
+makeLabel(pages["farm"], T("weapon"), 22)
+local weaponRow = Instance.new("Frame")
+weaponRow.Size = UDim2.new(1, 0, 0, 30)
+weaponRow.BackgroundTransparency = 1
+weaponRow.LayoutOrder = nextOrder()
+weaponRow.Parent = pages["farm"]
+
+local weaponButtons = {}
+local weaponOptions = {"Melee", "Sword", "Fruit", "Gun"}
+for i, opt in ipairs(weaponOptions) do
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.new(0, 78, 0, 24)
+    b.Position = UDim2.new(0, (i-1)*84, 0.5, -12)
+    b.BackgroundColor3 = (Config.weapon == opt) and BTN_ON or BTN
+    b.Text = T(opt:lower())
+    b.TextColor3 = Color3.fromRGB(255, 255, 255)
+    b.TextSize = 10
+    b.Font = Enum.Font.GothamBold
+    b.BorderSizePixel = 0
+    b.Parent = weaponRow
+    local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 6); c.Parent = b
+    weaponButtons[opt] = b
+    b.MouseButton1Click:Connect(function()
+        Config.weapon = opt
+        for k, btn in pairs(weaponButtons) do
+            btn.BackgroundColor3 = (k == opt) and BTN_ON or BTN
+        end
+    end)
+end
+
+-- SEA PAGE
+makeToggle(pages["sea"], Features["seaBeast"])
+makeToggle(pages["sea"], Features["leviathan"])
+makeToggle(pages["sea"], Features["terrorShark"])
+makeToggle(pages["sea"], Features["pirateRaid"])
+
+-- XMAS PAGE
+makeToggle(pages["xmas"], Features["xmasGift"])
+makeToggle(pages["xmas"], Features["xmasChimney"])
+makeToggle(pages["xmas"], Features["xmasCandy"])
+
+-- SEARCH PAGE
+local searchRows = {}
+local sortedFeatureIds = {}
+for id, _ in pairs(Features) do table.insert(sortedFeatureIds, id) end
+table.sort(sortedFeatureIds, function(a, b)
+    local fa, fb = Features[a], Features[b]
+    if fa.priority ~= fb.priority then return fa.priority < fb.priority end
+    return a < b
+end)
+
+for _, id in ipairs(sortedFeatureIds) do
+    local f = Features[id]
+    local row = makeToggle(searchPage, f)
+    row.Visible = false
+    searchRows[id] = row
+end
+
+local noResultsLbl = makeInfoBox(searchPage, T("noResults"), 40)
+noResultsLbl.Visible = false
+
+local function onSearchTextChanged(text)
+    text = (text or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+    if text == "" then
+        for k, p in pairs(pages) do p.Visible = (k == currentPage) end
+        searchPage.Visible = false
+    else
+        for k, p in pairs(pages) do p.Visible = false end
+        searchPage.Visible = true
+        local found = 0
+        for id, row in pairs(searchRows) do
+            local f = Features[id]
+            local match = (f.name.vi:lower():find(text, 1, true) ~= nil)
+                       or (f.name.en:lower():find(text, 1, true) ~= nil)
+            row.Visible = match
+            if match then found = found + 1 end
+        end
+        noResultsLbl.Visible = (found == 0)
+    end
+end
+
+searchBox:GetPropertyChangedSignal("Text"):Connect(function()
+    onSearchTextChanged(searchBox.Text)
+end)
+
+-- FPS DISPLAY
+local frameCount = 0
+RunService.RenderStepped:Connect(function() frameCount = frameCount + 1 end)
+task.spawn(function()
+    while screenGui.Parent do
+        task.wait(1)
+        fpsLbl.Text = "FPS: " .. frameCount
+        frameCount = 0
+    end
+end)
+
+-- ===================== SCHEDULER =====================
+task.spawn(function()
+    while screenGui.Parent do
+        task.wait(0.15)
+        local candidates = {}
+        for _, f in pairs(Features) do
+            if f.enabled and not f.passive and f.run then
+                table.insert(candidates, f)
+            end
+        end
+        if #candidates > 0 then
+            table.sort(candidates, function(a, b) return a.priority < b.priority end)
+            for _, f in ipairs(candidates) do
+                local target = true
+                if f.check then target = f.check() end
+                if target then
+                    local success, result = pcall(f.run, target)
+                    if success and result then break end
+                end
+            end
+        end
+    end
+end)
+
+-- ===================== PASSIVE LOOPS =====================
+
+-- Anti-AFK
+task.spawn(function()
+    while screenGui.Parent do
+        task.wait(30)
+        if Features.antiAfk.enabled then
+            pcall(function()
+                VirtualUser:CaptureController()
+                VirtualUser:ClickButton1(Vector2.new(0, 0))
+            end)
+        end
+    end
+end)
+
+-- FPS Boost
+task.spawn(function()
+    while screenGui.Parent do
+        task.wait(5)
+        if Features.fpsBoost.enabled then
+            for _, obj in ipairs(getDescendants()) do
+                pcall(function()
+                    if obj:IsA("ParticleEmitter") or obj:IsA("Smoke") or obj:IsA("Fire")
+                       or obj:IsA("Sparkles") or obj:IsA("Trail") then
+                        obj.Enabled = false
+                    end
+                end)
+            end
+        end
+    end
+end)
+
+-- ESP (incremental, no flicker)
+local espHighlights = {}
+task.spawn(function()
+    while screenGui.Parent do
+        task.wait(1)
+        if Features.esp.enabled then
+            local current = {}
+            local myChar = currentChar or lp.Character
+            for _, obj in ipairs(getDescendants()) do
+                if obj:IsA("Model") and obj ~= myChar then
+                    local hum = obj:FindFirstChildOfClass("Humanoid")
+                    local hrp = obj:FindFirstChild("HumanoidRootPart")
+                    if hum and hum.Health > 0 and hrp then
+                        current[obj] = hrp
+                    end
+                end
+            end
+            -- Remove stale
+            for model, h in pairs(espHighlights) do
+                if not current[model] then
+                    pcall(function() h:Destroy() end)
+                    espHighlights[model] = nil
+                end
+            end
+            -- Add new
+            for model, hrp in pairs(current) do
+                local existing = espHighlights[model]
+                if existing and existing.Adornee ~= hrp then
+                    pcall(function() existing:Destroy() end)
+                    espHighlights[model] = nil
+                    existing = nil
+                end
+                if not existing then
+                    local h = Instance.new("BoxHandleAdornment")
+                    h.Size = Vector3.new(4, 5, 4)
+                    h.Adornee = hrp
+                    h.AlwaysOnTop = true
+                    h.ZIndex = 5
+                    h.Transparency = 0.5
+                    h.Color3 = Color3.fromRGB(255, 50, 50)
+                    h.Parent = hrp
+                    espHighlights[model] = h
+                end
+            end
+        elseif next(espHighlights) then
+            for _, h in pairs(espHighlights) do
+                pcall(function() h:Destroy() end)
+            end
+            espHighlights = {}
+        end
+    end
+end)
+
+print("[Phat Dragon Hud V5] Loaded. Red Dragon Premium Edition.")
